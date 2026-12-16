@@ -65,7 +65,7 @@ def _ref_family(architecture: str | None, model: str) -> str | None:
         arch == "qwen-image" and "edit" in model.lower()
     ):
         return "qwen-edit"
-    if arch.startswith("flux.2"):
+    if arch.startswith("flux.2") or "-edit" in arch:
         return "native"
     return None
 

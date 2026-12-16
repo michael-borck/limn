@@ -98,6 +98,7 @@ take them in different ways, and the provider hides that:
 | `stable-diffusion-v1*`, `stable-diffusion-xl*` (not refiners) | `promptimages`, plus an IP-Adapter preset (`--ref-mode`: standard, plus, face) and weight (`--ref-weight`, default 0.5) |
 | `qwen-image-edit*` | `promptimages`, at most 3. Defaults to the Lightning LoRA, 4 steps, cfg 1 where the user set nothing |
 | `flux.2*` | `promptimages`. `flux.2-klein-4b` defaults to 4 steps, cfg 1 where the user set nothing |
+| other `*-edit*` | `promptimages` |
 | anything else | `promptimages`, and a note on stderr |
 
 OpenAI-compatible and Gemini providers warn and ignore `--ref` for now. The

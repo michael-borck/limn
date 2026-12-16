@@ -682,6 +682,14 @@ def test_refs_on_klein_are_native(monkeypatch, capsys):
     assert "only apply to SDXL" in capsys.readouterr().err
 
 
+def test_other_edit_models_are_native(monkeypatch, capsys):
+    swarm = FakeSwarm(monkeypatch, {"m.safetensors": "some-image-edit"})
+    payload = swarm.generate("m", refs=4)
+    assert len(payload["promptimages"]) == 4
+    assert not {"useipadapter", "steps", "cfgscale"} & payload.keys()
+    assert capsys.readouterr().err == ""
+
+
 def test_klein_4b_gets_distilled_defaults(monkeypatch):
     swarm = FakeSwarm(
         monkeypatch,
