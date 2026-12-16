@@ -19,6 +19,7 @@ from limn.core import (
     metadata_for,
     parse_size,
     read_prompts,
+    read_refs,
     save_images,
     write_metadata,
 )
@@ -131,6 +132,25 @@ def generate(
         None, "--scheduler", help="Scheduler name (provider-specific).",
         show_default=False,
     ),
+    ref: list[str] = typer.Option(
+        None,
+        "--ref",
+        help="Reference image file, repeatable (SwarmUI only).",
+        show_default=False,
+    ),
+    ref_mode: str = typer.Option(
+        None,
+        "--ref-mode",
+        help="How to follow --ref on SDXL/SD1.5 models: standard, plus, face.",
+        show_default=False,
+    ),
+    ref_weight: float = typer.Option(
+        None,
+        "--ref-weight",
+        help="Strength of --ref on SDXL/SD1.5 models (default 0.5; above ~0.7 "
+        "also copies pose and framing).",
+        show_default=False,
+    ),
     out: str = typer.Option(
         None, "--out", "-o", help="Output file (default: derived from prompt).",
         show_default=False,
@@ -212,6 +232,12 @@ def generate(
             settings["sampler"] = sampler
         if scheduler is not None:
             settings["scheduler"] = scheduler
+        if ref:
+            settings["refs"] = read_refs(ref)
+        if ref_mode is not None:
+            settings["ref_mode"] = ref_mode
+        if ref_weight is not None:
+            settings["ref_weight"] = ref_weight
 
         prompts = read_prompts(from_file) if from_file else [prompt]
         for item in prompts:

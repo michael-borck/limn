@@ -73,6 +73,14 @@
   .lora-row .lora-name { flex: 1; min-width: 0; }
   .lora-row .lora-weight { width: 5rem; }
   .lora-row button { flex: none; padding: .3rem .55rem; }
+  #refs { display: flex; align-items: flex-end; gap: .6rem; flex-wrap: wrap; margin-top: .5rem; }
+  .ref { position: relative; width: 64px; height: 64px; }
+  .ref img { width: 100%; height: 100%; object-fit: cover; border-radius: 8px; border: 1px solid var(--line); }
+  .ref button {
+    position: absolute; top: -6px; right: -6px; width: 22px; height: 22px;
+    padding: 0; border-radius: 50%; font-size: .7rem; line-height: 1;
+  }
+  #refs .opts { padding: 0; }
   .hidden { display: none !important; }
   #error {
     display: none; margin: 1rem 0 0; padding: .6rem .9rem; border-radius: 8px;
@@ -133,8 +141,22 @@
 
   <div class="prompt-box">
     <textarea id="prompt" placeholder="a red bicycle against a brick wall, watercolour…" autofocus></textarea>
+    <div id="refs" class="hidden">
+      <div id="ref-thumbs" style="display:contents"></div>
+      <div class="opts" title="Only used by SDXL and SD1.5 models; editing models ignore these">
+        <label>follow <select id="ref-mode">
+          <option value="">(default)</option>
+          <option value="standard">standard</option>
+          <option value="plus">plus (closer)</option>
+          <option value="face">face</option>
+        </select></label>
+        <label>strength <input id="ref-weight" type="number" min="0" max="1" step="0.05" placeholder="0.5"></label>
+      </div>
+    </div>
     <div class="bar">
       <button class="primary" id="go">Generate</button>
+      <button id="add-ref" type="button" title="Guide the result with one or more images">+ Reference</button>
+      <input id="ref-file" type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden>
       <details>
         <summary>Options</summary>
         <div class="opts">
@@ -210,6 +232,8 @@ function clearError() { errBox.style.display = "none"; }
 function metaLine(item) {
   const bits = [item.provider];
   if (item.seed !== null && item.seed !== undefined) bits.push("seed " + item.seed);
+  const refs = item.params && item.params.ref_count;
+  if (refs) bits.push(refs + (refs === 1 ? " reference" : " references"));
   return bits.join(" · ");
 }
 
@@ -252,7 +276,7 @@ function addCard(item) {
     card.remove();
     if (!gallery.children.length) $("empty").style.display = "";
   };
-  card.querySelector(".again").onclick = () => generate(item.prompt, item.params);
+  card.querySelector(".again").onclick = () => generate(item.prompt, item.params, item.id);
 
   gallery.prepend(card);
 }
@@ -266,6 +290,53 @@ function readLoras() {
   });
   return out;
 }
+
+let refImages = [];  // data URLs, in the order they were added
+
+function refsSupported() {
+  const prov = $("provider").value || CFG.provider;
+  return !DEMO && (!CFG.refs || CFG.refs[prov] !== false);
+}
+
+function renderRefs() {
+  $("add-ref").classList.toggle("hidden", !refsSupported());
+  $("refs").classList.toggle("hidden", !refsSupported() || !refImages.length);
+  $("ref-thumbs").replaceChildren(...refImages.map((url, i) => {
+    const box = document.createElement("div");
+    box.className = "ref";
+    const img = document.createElement("img");
+    img.src = url;
+    img.alt = "Reference " + (i + 1);
+    const del = document.createElement("button");
+    del.type = "button";
+    del.title = "Remove";
+    del.setAttribute("aria-label", "Remove reference " + (i + 1));
+    del.textContent = "✕";
+    del.onclick = () => { refImages.splice(i, 1); renderRefs(); };
+    box.append(img, del);
+    return box;
+  }));
+}
+
+function readAsDataURL(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(new Error("Could not read " + file.name));
+    reader.readAsDataURL(file);
+  });
+}
+
+$("add-ref").onclick = () => $("ref-file").click();
+$("ref-file").onchange = async (e) => {
+  clearError();
+  const files = [...e.target.files];
+  e.target.value = "";  // so the same file can be picked again
+  try {
+    refImages.push(...await Promise.all(files.map(readAsDataURL)));
+  } catch (err) { showError(err.message); }
+  renderRefs();
+};
 
 function readForm() {
   const p = { count: parseInt($("count").value || "1", 10) };
@@ -283,6 +354,11 @@ function readForm() {
     if ($("steps").value !== "") p.steps = parseInt($("steps").value, 10);
     if ($("sampler").value.trim()) p.sampler = $("sampler").value.trim();
     if ($("scheduler").value.trim()) p.scheduler = $("scheduler").value.trim();
+  }
+  if (refsSupported() && refImages.length) {
+    p.refs = refImages;
+    if ($("ref-mode").value) p.ref_mode = $("ref-mode").value;
+    if ($("ref-weight").value !== "") p.ref_weight = parseFloat($("ref-weight").value);
   }
   if ($("seed").value !== "") p.seed = parseInt($("seed").value, 10);
   return p;
@@ -306,7 +382,7 @@ function refreshAdvancedSupport() {
   }
 }
 
-async function generate(promptOverride, paramsOverride) {
+async function generate(promptOverride, paramsOverride, sourceId) {
   clearError();
   const prompt = (promptOverride ?? $("prompt").value).trim();
   if (!prompt) { $("prompt").focus(); return; }
@@ -332,6 +408,11 @@ async function generate(promptOverride, paramsOverride) {
   if (p.steps != null) payload.steps = p.steps;
   if (p.sampler) payload.sampler = p.sampler;
   if (p.scheduler) payload.scheduler = p.scheduler;
+  // "Again" points at the source image's references instead of resending them.
+  if (p.refs) payload.refs = p.refs;
+  else if (p.ref_count) payload.refs_from = sourceId;
+  if (p.ref_mode) payload.ref_mode = p.ref_mode;
+  if (p.ref_weight != null) payload.ref_weight = p.ref_weight;
   if (p.seed != null) payload.seed = p.seed;
 
   const go = $("go");
@@ -443,6 +524,7 @@ $("load-loras").onclick = async () => {
 };
 
 $("provider").addEventListener("change", refreshAdvancedSupport);
+$("provider").addEventListener("change", renderRefs);
 
 (async function init() {
   try {
@@ -464,6 +546,7 @@ $("provider").addEventListener("change", refreshAdvancedSupport);
     }
     if (Array.isArray(CFG.size)) $("size").placeholder = CFG.size.join("x");
     refreshAdvancedSupport();
+    renderRefs();
     const { images } = await api("/api/images");
     images.forEach(addCard);
   } catch (err) { showError(err.message); }

@@ -80,6 +80,8 @@ def test_demo_ignores_advanced(provider, tmp_path):
             "steps": 99,
             "sampler": "ddim",
             "loras": ["style:1.0"],
+            "refs": ["data:image/png;base64,aGk="],
+            "ref_mode": "plus",
         },
     )
     assert response.status_code == 200
@@ -88,6 +90,8 @@ def test_demo_ignores_advanced(provider, tmp_path):
     assert request.steps is None
     assert request.sampler is None
     assert request.loras is None
+    assert request.refs is None
+    assert request.ref_mode is None
 
 
 def test_demo_rate_limit(provider, tmp_path):

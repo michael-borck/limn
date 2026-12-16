@@ -2,13 +2,28 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import sys
 from pathlib import Path
 from typing import Any
 
-from limn.providers import GeneratedImage, GenerateRequest, LoraInfo, get_provider
+from limn.providers import (
+    REF_MODES,
+    GeneratedImage,
+    GenerateRequest,
+    LoraInfo,
+    get_provider,
+    sniff_image,
+)
+
+_EXTENSIONS = {
+    "image/png": ".png",
+    "image/jpeg": ".jpg",
+    "image/webp": ".webp",
+    "image/gif": ".gif",
+}
 
 _SIZE_RE = re.compile(r"^(\d+)\s*[xX]\s*(\d+)$")
 
@@ -51,6 +66,36 @@ def _parse_loras(raw: Any) -> list[tuple[str, float]] | None:
     return out or None
 
 
+def _check_refs(raw: Any) -> list[bytes] | None:
+    """Reject non-images here, where the message can say which one is bad."""
+    if not raw:
+        return None
+    refs = list(raw)
+    for i, data in enumerate(refs, start=1):
+        if not isinstance(data, bytes):
+            raise ValueError(
+                f"Reference image {i} must be bytes, not {type(data).__name__}"
+            )
+        if sniff_image(data) is None:
+            raise ValueError(
+                f"Reference image {i} is not a PNG, JPEG, WebP or GIF file"
+            )
+    return refs
+
+
+def read_refs(paths: list[str]) -> list[bytes]:
+    """Load reference images from disk."""
+    refs: list[bytes] = []
+    for path in paths:
+        try:
+            refs.append(Path(path).expanduser().read_bytes())
+        except OSError as e:
+            raise ValueError(
+                f"Cannot read reference image {path}: {e.strerror}"
+            ) from e
+    return refs
+
+
 def build_request(prompt: str, settings: dict[str, Any]) -> GenerateRequest:
     """Build a provider request from resolved settings."""
     size = settings.get("size") or [1024, 1024]
@@ -58,6 +103,13 @@ def build_request(prompt: str, settings: dict[str, Any]) -> GenerateRequest:
         width, height = int(size[0]), int(size[1])
     else:
         raise ValueError(f"size must be [width, height], got {size!r}")
+
+    ref_mode = settings.get("ref_mode") or None
+    if ref_mode is not None and ref_mode not in REF_MODES:
+        raise ValueError(
+            f"Reference mode must be one of {', '.join(REF_MODES)} "
+            f"(got {ref_mode!r})"
+        )
 
     seed = settings.get("seed")
     return GenerateRequest(
@@ -77,6 +129,9 @@ def build_request(prompt: str, settings: dict[str, Any]) -> GenerateRequest:
         steps=_opt_int(settings.get("steps")),
         sampler=settings.get("sampler") or None,
         scheduler=settings.get("scheduler") or None,
+        refs=_check_refs(settings.get("refs")),
+        ref_mode=ref_mode,
+        ref_weight=_opt_float(settings.get("ref_weight")),
     )
 
 
@@ -92,8 +147,25 @@ def _provider_for(settings: dict[str, Any]):
     return get_provider(str(provider_name))
 
 
-def generate(prompt: str, settings: dict[str, Any]) -> list[GeneratedImage]:
-    """Generate images for a prompt using the provider named in settings."""
+def generate(
+    prompt: str,
+    settings: dict[str, Any],
+    refs: list[bytes] | None = None,
+    ref_mode: str | None = None,
+    ref_weight: float | None = None,
+) -> list[GeneratedImage]:
+    """Generate images for a prompt using the provider named in settings.
+
+    ``refs`` are reference images as raw file bytes (PNG, JPEG, WebP or GIF).
+    ``ref_mode`` ("standard", "plus" or "face") and ``ref_weight`` tune how
+    closely adapter-based models follow them. Each argument, when given,
+    overrides the settings key of the same name.
+    """
+    overrides = {"refs": refs, "ref_mode": ref_mode, "ref_weight": ref_weight}
+    settings = {
+        **settings,
+        **{k: v for k, v in overrides.items() if v is not None},
+    }
     return _provider_for(settings).generate(build_request(prompt, settings))
 
 
@@ -155,6 +227,13 @@ def metadata_for(
         value = settings.get(key)
         if value is not None:
             meta[key] = value
+    refs = settings.get("refs")
+    if refs:
+        # Hashes identify the exact files without copying them or their paths.
+        meta["refs"] = [f"sha256:{hashlib.sha256(r).hexdigest()}" for r in refs]
+        for key in ("ref_mode", "ref_weight"):
+            if settings.get(key) is not None:
+                meta[key] = settings[key]
     return meta
 
 
@@ -167,15 +246,7 @@ def write_metadata(image_path: Path, metadata: dict[str, Any]) -> Path:
 
 def image_extension(data: bytes) -> str:
     """File extension from magic bytes (providers return raw image blobs)."""
-    if data.startswith(b"\x89PNG\r\n\x1a\n"):
-        return ".png"
-    if data.startswith(b"\xff\xd8"):
-        return ".jpg"
-    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
-        return ".webp"
-    if data[:6] in (b"GIF87a", b"GIF89a"):
-        return ".gif"
-    return ".png"
+    return _EXTENSIONS.get(sniff_image(data) or "", ".png")
 
 
 def slugify(text: str, max_length: int = 40) -> str:

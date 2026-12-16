@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 from limn.providers.base import (
+    REF_MODES,
     GeneratedImage,
     GenerateRequest,
     ImageProvider,
     LoraInfo,
     ProviderError,
+    sniff_image,
 )
 from limn.providers.gemini import GeminiProvider
 from limn.providers.openai_compat import OpenAICompatibleProvider, OpenAIProvider
@@ -20,7 +22,9 @@ __all__ = [
     "LoraInfo",
     "ProviderError",
     "PROVIDERS",
+    "REF_MODES",
     "get_provider",
+    "sniff_image",
     "SwarmUIProvider",
     "OpenAIProvider",
     "OpenAICompatibleProvider",

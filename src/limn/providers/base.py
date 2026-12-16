@@ -15,6 +15,23 @@ from rich.console import Console
 err_console = Console(stderr=True, style="yellow")
 
 
+# How strongly an adapter-based model should follow a reference image.
+REF_MODES = ("standard", "plus", "face")
+
+
+def sniff_image(data: bytes) -> str | None:
+    """MIME type from magic bytes; None if it isn't a format backends accept."""
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if data.startswith(b"\xff\xd8"):
+        return "image/jpeg"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    if data[:6] in (b"GIF87a", b"GIF89a"):
+        return "image/gif"
+    return None
+
+
 class ProviderError(Exception):
     """Raised when a provider cannot generate images."""
 
@@ -40,6 +57,11 @@ class GenerateRequest:
     steps: int | None = None
     sampler: str | None = None
     scheduler: str | None = None
+    # Reference images, as raw file bytes. Mode and weight only mean something
+    # to adapter-based models; editing models take the images as they are.
+    refs: list[bytes] | None = None
+    ref_mode: str | None = None  # one of REF_MODES
+    ref_weight: float | None = None
 
 
 @dataclass
@@ -71,6 +93,8 @@ class ImageProvider(ABC):
     # cfg / steps / sampler / scheduler). SwarmUI does; hosted image APIs
     # generally ignore them (see unsupported()).
     supports_advanced: bool = False
+    # Whether this backend accepts reference images (--ref).
+    supports_refs: bool = False
 
     @abstractmethod
     def generate(self, request: GenerateRequest) -> list[GeneratedImage]:

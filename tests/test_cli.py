@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import json
+
 import pytest
 from typer.testing import CliRunner
 
 from limn import __version__
 from limn.cli import app
 from limn.providers import GeneratedImage, ImageProvider, LoraInfo
-from tests.conftest import PNG_BYTES
+from tests.conftest import JPEG_BYTES, PNG_BYTES
 
 runner = CliRunner()
 
@@ -146,3 +148,43 @@ def test_init_config(isolated_config):
     # Second run refuses to overwrite.
     result = runner.invoke(app, ["--init-config"])
     assert result.exit_code == 1
+
+
+def test_ref_flags_reach_the_provider(isolated_config, fake_provider):
+    _, cwd = isolated_config
+    (cwd / "a.png").write_bytes(PNG_BYTES)
+    (cwd / "b.jpg").write_bytes(JPEG_BYTES)
+    result = runner.invoke(
+        app,
+        ["a fox", "-p", "fake", "--ref", "a.png", "--ref", "b.jpg"]
+        + ["--ref-mode", "face", "--ref-weight", "0.3", "-M"],
+    )
+    assert result.exit_code == 0, all_output(result)
+    request = fake_provider.requests[0]
+    assert request.refs == [PNG_BYTES, JPEG_BYTES]
+    assert request.ref_mode == "face"
+    assert request.ref_weight == 0.3
+    meta = json.loads((cwd / "a-fox.png.json").read_text())
+    assert len(meta["refs"]) == 2
+    assert meta["refs"][0].startswith("sha256:")
+    assert meta["ref_mode"] == "face"
+
+
+@pytest.mark.parametrize(
+    ("args", "message"),
+    [
+        (["--ref", "missing.png"], "missing.png"),
+        (["--ref", "notes.txt"], "not a PNG"),
+        (["--ref", "a.png", "--ref-mode", "huge"], "standard, plus, face"),
+    ],
+)
+def test_bad_refs_fail_before_generating(
+    isolated_config, fake_provider, args, message
+):
+    _, cwd = isolated_config
+    (cwd / "a.png").write_bytes(PNG_BYTES)
+    (cwd / "notes.txt").write_text("hello")
+    result = runner.invoke(app, ["a fox", "-p", "fake", *args])
+    assert result.exit_code == 1
+    assert message in all_output(result)
+    assert fake_provider.requests == []

@@ -206,3 +206,30 @@ def test_save_multiple_numbered(tmp_path):
     images = [GeneratedImage(PNG_BYTES), GeneratedImage(PNG_BYTES)]
     paths = save_images(images, "fox", str(out))
     assert [p.name for p in paths] == ["fox-1.png", "fox-2.png"]
+
+
+class RefRecorder:
+    def __init__(self):
+        self.requests = []
+
+    def generate(self, request):
+        self.requests.append(request)
+        return [GeneratedImage(PNG_BYTES)]
+
+
+def test_generate_accepts_refs_directly(monkeypatch):
+    provider = RefRecorder()
+    monkeypatch.setattr("limn.core.get_provider", lambda name: provider)
+    settings = {"provider": "swarmui", "ref_mode": "plus", "ref_weight": 0.4}
+    generate("a fox", settings, refs=[PNG_BYTES], ref_weight=0.2)
+    request = provider.requests[0]
+    assert request.refs == [PNG_BYTES]
+    assert request.ref_mode == "plus"  # from settings
+    assert request.ref_weight == 0.2  # the argument wins
+    assert "refs" not in settings  # the caller's dict is left alone
+
+
+@pytest.mark.parametrize("bad", ["photo.png", b"not an image"])
+def test_generate_rejects_bad_refs(bad):
+    with pytest.raises(ValueError, match="Reference image 1"):
+        build_request("a fox", {"refs": [bad]})

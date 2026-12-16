@@ -45,6 +45,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "steps": None,
     "sampler": None,
     "scheduler": None,
+    "ref_mode": None,
+    "ref_weight": None,
     "timeout": 180,
     "providers": {},
 }
@@ -188,6 +190,10 @@ size: [1024, 1024]
 # steps: 30
 # sampler: euler                      # provider-specific sampler name
 # scheduler: normal
+
+# Defaults for --ref on SDXL / SD1.5 models (SwarmUI only):
+# ref_mode: standard                  # standard | plus | face
+# ref_weight: 0.5                     # above ~0.7 copies pose and framing too
 
 # Per-provider settings (only the active provider's block is used, so you can
 # keep several configured and swap with `provider:` or --provider):

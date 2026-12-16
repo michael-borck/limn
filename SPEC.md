@@ -44,7 +44,7 @@ limn "a red bicycle against a brick wall" -o bike.png
 limn "watercolour fox" --provider swarmui --size 1024x1024 --count 4 --seed 42
 ```
 Options: `--provider`, `--model`, `--size`, `--count`, `--seed`, `--negative`,
-`--out`. Provider selection + API keys from a config file and/or environment
+`--ref`, `--out`. Provider selection + API keys from a config file and/or environment
 variables. Prints the saved path(s).
 
 ### v2: Web UI (`limn serve`)
@@ -88,6 +88,23 @@ providers, but Limn is standalone and does not depend on slide-stream (a video
 tool). If code-sharing becomes worthwhile, extract a small shared
 `image-providers` library later.
 
+### Reference images
+
+`--ref PATH` (repeatable) passes existing pictures along with the prompt. Models
+take them in different ways, and the provider hides that:
+
+| SwarmUI architecture | Sent |
+|---|---|
+| `stable-diffusion-v1*`, `stable-diffusion-xl*` (not refiners) | `promptimages`, plus an IP-Adapter preset (`--ref-mode`: standard, plus, face) and weight (`--ref-weight`, default 0.5) |
+| `qwen-image-edit*` | `promptimages`, at most 3. Defaults to the Lightning LoRA, 4 steps, cfg 1 where the user set nothing |
+| `flux.2*` | `promptimages`. `flux.2-klein-4b` defaults to 4 steps, cfg 1 where the user set nothing |
+| anything else | `promptimages`, and a note on stderr |
+
+OpenAI-compatible and Gemini providers warn and ignore `--ref` for now. The
+Python entry point is `limn.core.generate(prompt, settings, refs=[bytes, ...])`.
+In the web UI, references are held in memory with the images they produced and
+are never listed by the API. The demo ignores them.
+
 ## 5. Architecture
 
 ```
@@ -125,7 +142,7 @@ size: [1024, 1024]
 - No server-side storage of prompts or images. The desktop is fully local, and
   the demo is ephemeral and rate-limited.
 - Your provider, your data. The only network egress is the generation request
-  to the provider you configured.
+  to the provider you configured. Reference images are part of that request.
 - Clear, short docs on what leaves the machine and when.
 
 ## 8. Non-goals
