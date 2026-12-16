@@ -151,7 +151,10 @@ uv run --no-sync ruff check src tests && uv run --no-sync basedpyright && uv run
 
 M2 (web UI, `limn serve` behind a `[serve]` extra, like `slide-stream serve`),
 M3 (hosted demo), M4 (Tauri desktop). Release flow: bump version in
-`pyproject.toml` + `src/limn/__init__.py`, `uv build`, `twine upload dist/*`.
+`pyproject.toml` + `src/limn/__init__.py`, push `main`, then push a `vX.Y.Z` tag;
+`.github/workflows/pypi.yml` tests, builds and publishes via PyPI trusted
+publishing (needs the one-time registration described in that file). By hand:
+`uv build`, then `uvx twine@latest upload dist/limn-X.Y.Z*`.
 
 ## Key decisions already made
 
