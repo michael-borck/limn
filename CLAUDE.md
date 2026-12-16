@@ -13,7 +13,7 @@ desktop app with bring-your-own-provider, plus a rate-limited, non-storing demo.
 
 ## Current status
 
-**Unreleased: reference images (`--ref`).** `GenerateRequest` gained `refs`
+**0.5.0: Reference images (`--ref`).** `GenerateRequest` gained `refs`
 (raw bytes), `ref_mode`, `ref_weight`; `core.generate()` takes them as keyword
 arguments. `SwarmUIProvider._apply_refs` picks the route from the model's
 `architecture` in `/API/ListModels` (cached per process in `_architectures`,
@@ -26,7 +26,7 @@ first Qwen run after a server restart can exceed the 180 s timeout. Web UI: "+ R
 picker, gated by `ImageProvider.supports_refs`; "Again" sends `refs_from:
 <image id>` so the server reuses the bytes it holds. Demo ignores refs.
 Gemini is a TODO in `gemini.py`. The desktop app shows the served page, so it
-gets the picker once limn is released and `LIMN_VERSION` in `main.rs` is bumped.
+gets the picker once `LIMN_VERSION` in `main.rs` is bumped (still 0.4.6).
 
 **0.4.6: Copy pass + README hero.** Ran the humanizer over the docs and UI copy
 (README, SPEC, deploy/desktop docs, serve + desktop UI): no em dashes,
