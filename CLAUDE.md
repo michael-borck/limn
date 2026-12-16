@@ -13,6 +13,9 @@ desktop app with bring-your-own-provider, plus a rate-limited, non-storing demo.
 
 ## Current status
 
+**0.5.1: Edit-model routing.** Any `*-edit*` architecture takes references
+natively, without the "may ignore it" note. First release via `pypi.yml`.
+
 **0.5.0: Reference images (`--ref`).** `GenerateRequest` gained `refs`
 (raw bytes), `ref_mode`, `ref_weight`; `core.generate()` takes them as keyword
 arguments. `SwarmUIProvider._apply_refs` picks the route from the model's
