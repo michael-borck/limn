@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -263,3 +265,48 @@ def test_loras_endpoint(recorder):
             "description": None,
         }
     ]
+
+
+PNG_URL = "data:image/png;base64," + base64.b64encode(PNG_BYTES).decode()
+
+
+def test_config_reports_ref_support(client):
+    refs = client.get("/api/config").json()["refs"]
+    assert refs["swarmui"] is True
+    assert refs["openai"] is False
+
+
+def test_generate_with_refs_and_again(recorder):
+    client, provider = recorder
+    body = {"prompt": "a fox", "refs": [PNG_URL], "ref_mode": "plus"}
+    response = client.post("/api/generate", json={**body, "ref_weight": 0.3})
+    item = response.json()["images"][0]
+    request = provider.requests[0]
+    assert request.refs == [PNG_BYTES]
+    assert (request.ref_mode, request.ref_weight) == ("plus", 0.3)
+    assert item["params"]["ref_count"] == 1
+    # The uploaded picture itself is never echoed back.
+    assert PNG_URL.split(",")[1] not in response.text
+    assert PNG_URL.split(",")[1] not in client.get("/api/images").text
+
+    again = {"prompt": "a fox", "refs_from": item["id"]}
+    assert client.post("/api/generate", json=again).status_code == 200
+    assert provider.requests[1].refs == [PNG_BYTES]
+
+    client.delete(f"/api/images/{item['id']}")
+    gone = client.post("/api/generate", json=again)
+    assert gone.status_code == 404
+    assert len(provider.requests) == 2
+
+
+def test_generate_rejects_bad_refs(recorder):
+    client, provider = recorder
+    bad = client.post("/api/generate", json={"prompt": "x", "refs": ["%%%"]})
+    assert bad.status_code == 400
+    text = "data:text/plain;base64," + base64.b64encode(b"hello").decode()
+    assert "not a PNG" in (
+        client.post("/api/generate", json={"prompt": "x", "refs": [text]}).json()[
+            "detail"
+        ]
+    )
+    assert provider.requests == []

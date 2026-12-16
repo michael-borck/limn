@@ -14,7 +14,7 @@ from limn.providers import (
 from limn.providers.gemini import GeminiProvider, nearest_aspect_ratio
 from limn.providers.openai_compat import OpenAICompatibleProvider, OpenAIProvider
 from limn.providers.swarmui import SwarmUIProvider
-from tests.conftest import PNG_BYTES, FakeResponse
+from tests.conftest import JPEG_BYTES, PNG_BYTES, FakeResponse
 
 
 @pytest.fixture(autouse=True)
@@ -533,3 +533,213 @@ def test_gemini_surfaces_api_error(monkeypatch):
     monkeypatch.setattr("limn.providers.gemini.requests.post", fake_post)
     with pytest.raises(ProviderError, match="API key not valid"):
         GeminiProvider().generate(GenerateRequest(prompt="x", api_key="bad"))
+
+
+# --- reference images ---------------------------------------------------------
+
+LIGHTNING = "qwen/Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16"
+QWEN = "qwen-image-edit-2511-Q4_K_M"
+KLEIN = "flux-2-klein-4b"
+
+
+class FakeSwarm:
+    """A SwarmUI that knows some models and LoRAs, recording what it's asked."""
+
+    def __init__(self, monkeypatch, models=None, loras=(LIGHTNING,)):
+        self.models = models or {}
+        self.loras = loras
+        self.payloads: list[dict] = []
+        self.model_lookups = 0
+        self.fail_listing = False
+        monkeypatch.setattr("limn.providers.swarmui._architectures", {})
+        monkeypatch.setattr("limn.providers.swarmui.requests.post", self.post)
+        monkeypatch.setattr(
+            "limn.providers.swarmui.requests.get",
+            lambda url, headers=None, timeout=None: FakeResponse(content=PNG_BYTES),
+        )
+
+    def post(self, url, json=None, headers=None, timeout=None):
+        json = json or {}
+        if url.endswith("/API/GetNewSession"):
+            return FakeResponse({"session_id": "s-1"})
+        if url.endswith("/API/ListModels"):
+            if self.fail_listing:
+                return FakeResponse(status_code=500)
+            if json["subtype"] == "LoRA":
+                files = [{"name": f"{n}.safetensors"} for n in self.loras]
+                return FakeResponse({"files": files})
+            self.model_lookups += 1
+            return FakeResponse(
+                {
+                    "files": [
+                        {"name": name, "architecture": arch}
+                        for name, arch in self.models.items()
+                    ]
+                }
+            )
+        self.payloads.append(json)
+        return FakeResponse({"images": ["View/a.png"]})
+
+    def generate(self, model, refs=1, **kwargs) -> dict:
+        SwarmUIProvider().generate(
+            GenerateRequest(
+                prompt="a fox",
+                base_url="https://s.example.org",
+                model=model,
+                refs=[PNG_BYTES] * refs,
+                **kwargs,
+            )
+        )
+        return self.payloads[-1]
+
+
+@pytest.mark.parametrize(
+    "arch",
+    [
+        "stable-diffusion-xl-v0_9-base",
+        "stable-diffusion-xl-v1-base",
+        "stable-diffusion-v1",
+    ],
+)
+def test_refs_use_ip_adapter_on_sd_models(monkeypatch, capsys, arch):
+    swarm = FakeSwarm(monkeypatch, {"sd.safetensors": arch})
+    payload = swarm.generate("sd", refs=2)
+    url = "data:image/png;base64," + base64.b64encode(PNG_BYTES).decode()
+    assert payload["promptimages"] == [url, url]
+    assert payload["useipadapter"] == "STANDARD (medium strength)"
+    assert payload["ipadapterweight"] == 0.5
+    assert not {"loras", "steps", "cfgscale"} & payload.keys()
+    assert capsys.readouterr().err == ""
+
+
+@pytest.mark.parametrize(
+    ("mode", "preset"),
+    [("plus", "PLUS (high strength)"), ("face", "PLUS FACE (portraits)")],
+)
+def test_ref_mode_and_weight(monkeypatch, mode, preset):
+    swarm = FakeSwarm(monkeypatch, {"sd.safetensors": "stable-diffusion-xl-v1-base"})
+    payload = swarm.generate("sd", ref_mode=mode, ref_weight=0.0)
+    assert payload["useipadapter"] == preset
+    assert payload["ipadapterweight"] == 0.0  # an explicit zero is kept
+
+
+def test_refs_label_jpeg_as_jpeg(monkeypatch):
+    swarm = FakeSwarm(monkeypatch, {"sd.safetensors": "stable-diffusion-xl-v1-base"})
+    SwarmUIProvider().generate(
+        GenerateRequest(
+            prompt="x", base_url="https://s", model="sd", refs=[JPEG_BYTES]
+        )
+    )
+    assert swarm.payloads[0]["promptimages"][0].startswith("data:image/jpeg;base64,")
+
+
+@pytest.mark.parametrize("arch", ["qwen-image-edit-plus", "qwen-image"])
+def test_refs_on_qwen_edit_get_lightning_defaults(monkeypatch, arch):
+    swarm = FakeSwarm(monkeypatch, {f"{QWEN}.gguf": arch})
+    payload = swarm.generate(QWEN, refs=3)
+    assert len(payload["promptimages"]) == 3
+    assert "useipadapter" not in payload
+    assert "ipadapterweight" not in payload
+    assert payload["loras"] == LIGHTNING
+    assert payload["loraweights"] == "1"
+    assert payload["steps"] == 4
+    assert payload["cfgscale"] == 1
+
+
+def test_qwen_edit_keeps_user_settings(monkeypatch):
+    swarm = FakeSwarm(
+        monkeypatch, {f"{QWEN}.gguf": "qwen-image-edit-plus"}, (LIGHTNING, "style")
+    )
+    payload = swarm.generate(QWEN, steps=8, cfg_scale=2.5)
+    assert payload["loras"] == LIGHTNING
+    assert (payload["steps"], payload["cfgscale"]) == (8, 2.5)
+
+    # Without a Lightning LoRA, 4 steps would give mush: don't force it.
+    payload = swarm.generate(QWEN, loras=[("style", 1.0)])
+    assert payload["loras"] == "style"
+    assert not {"steps", "cfgscale"} & payload.keys()
+
+
+def test_qwen_edit_without_lightning_on_server(monkeypatch, capsys):
+    swarm = FakeSwarm(monkeypatch, {f"{QWEN}.gguf": "qwen-image-edit-plus"}, loras=())
+    payload = swarm.generate(QWEN)
+    assert not {"loras", "steps", "cfgscale"} & payload.keys()
+    assert "Lightning" in capsys.readouterr().err
+
+
+def test_qwen_edit_rejects_a_fourth_ref(monkeypatch):
+    swarm = FakeSwarm(monkeypatch, {f"{QWEN}.gguf": "qwen-image-edit-plus"})
+    with pytest.raises(ProviderError, match="at most 3 reference images"):
+        swarm.generate(QWEN, refs=4)
+    assert swarm.payloads == []
+
+
+def test_refs_on_klein_are_native(monkeypatch, capsys):
+    swarm = FakeSwarm(monkeypatch, {f"{KLEIN}.safetensors": "flux.2-klein-4b"})
+    payload = swarm.generate(KLEIN, refs=4, ref_mode="plus")
+    assert len(payload["promptimages"]) == 4
+    assert not {"useipadapter", "ipadapterweight", "loras"} & payload.keys()
+    assert "only apply to SDXL" in capsys.readouterr().err
+
+
+def test_klein_4b_gets_distilled_defaults(monkeypatch):
+    swarm = FakeSwarm(
+        monkeypatch,
+        {f"{KLEIN}.safetensors": "flux.2-klein-4b", "dev.safetensors": "flux.2-dev"},
+    )
+    payload = swarm.generate(KLEIN)
+    assert (payload["steps"], payload["cfgscale"]) == (4, 1)
+    payload = swarm.generate(KLEIN, steps=8, cfg_scale=2.5)
+    assert (payload["steps"], payload["cfgscale"]) == (8, 2.5)
+    # Dev isn't distilled the same way; leave it to the server.
+    assert not {"steps", "cfgscale"} & swarm.generate("dev").keys()
+
+
+@pytest.mark.parametrize(
+    ("models", "fail"),
+    [
+        ({"m.safetensors": "some-new-arch"}, False),
+        ({"m.safetensors": None}, False),
+        ({"m.safetensors": "stable-diffusion-xl-v1-refiner"}, False),
+        ({}, False),
+        ({}, True),
+    ],
+)
+def test_refs_on_unknown_architecture(monkeypatch, capsys, models, fail):
+    swarm = FakeSwarm(monkeypatch, models)
+    swarm.fail_listing = fail
+    payload = swarm.generate("m")
+    assert len(payload["promptimages"]) == 1
+    assert "useipadapter" not in payload
+    captured = capsys.readouterr()
+    assert "reference" in captured.err
+    assert captured.out == ""
+
+
+def test_architecture_lookup_is_cached(monkeypatch):
+    swarm = FakeSwarm(monkeypatch, {"sub/sd.safetensors": "stable-diffusion-v1"})
+    swarm.generate("sd")  # bare name finds a model in a subfolder
+    swarm.generate("sd")
+    assert swarm.model_lookups == 1
+
+
+def test_failed_architecture_lookup_is_not_cached(monkeypatch):
+    swarm = FakeSwarm(monkeypatch)
+    swarm.generate("sd")
+    swarm.models = {"sd.safetensors": "stable-diffusion-v1"}
+    assert "useipadapter" in swarm.generate("sd")
+
+
+def test_no_refs_means_no_lookup_or_ref_params(monkeypatch):
+    swarm = FakeSwarm(monkeypatch, {"sd.safetensors": "stable-diffusion-v1"})
+    payload = swarm.generate("sd", refs=0, ref_mode="plus")
+    assert swarm.model_lookups == 0
+    assert not {"promptimages", "useipadapter"} & payload.keys()
+
+
+@pytest.mark.parametrize(
+    "provider", [OpenAIProvider(), OpenAICompatibleProvider(), GeminiProvider()]
+)
+def test_other_providers_report_refs_unsupported(provider):
+    request = GenerateRequest(prompt="x", refs=[PNG_BYTES])
+    assert ("--ref", [PNG_BYTES]) in provider.unsupported(request)

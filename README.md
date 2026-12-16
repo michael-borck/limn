@@ -62,6 +62,7 @@ mv limn.yaml ~/.limn.yaml # personal defaults, used everywhere
 limn "a red bicycle against a brick wall" -o bike.png
 limn "watercolour fox" --provider swarmui --size 1024x1024 --count 4 --seed 42
 limn "pixel art, a fox" --lora pixel-art-xl:1.0 --cfg 5 --steps 30
+limn "a cottage in a meadow" --ref painting.png
 limn --from prompts.txt -M           # batch a prompt list, with metadata sidecars
 ```
 
@@ -75,6 +76,8 @@ limn --from prompts.txt -M           # batch a prompt list, with metadata sideca
 | `--negative` | Negative prompt, where supported (SwarmUI) |
 | `--lora` | LoRA as `name[:weight]`, repeatable (SwarmUI; unknown names error) |
 | `--cfg`, `--steps`, `--sampler`, `--scheduler` | SDXL knobs (SwarmUI; others warn and ignore) |
+| `--ref` | Reference image file, repeatable (SwarmUI; others warn and ignore) |
+| `--ref-mode`, `--ref-weight` | `standard`, `plus` or `face`, and a strength (default 0.5); SDXL/SD1.5 models only |
 | `--from` | Read prompts from a file (one per line, `-` for stdin); each auto-named |
 | `-M, --metadata` | Write a `<image>.json` sidecar of the generation params |
 | `-o, --out` | Output file; default is a slug of the prompt, never overwritten |
@@ -86,6 +89,34 @@ desktop Settings have a matching "fetch models" button. `limn models --loras`
 lists the server's LoRAs instead (SwarmUI only), with the trigger phrase and
 description when the server has that metadata. Many LoRAs only kick in when
 their trigger word appears in the prompt.
+
+### Reference images
+
+`--ref` guides the result with an existing picture (PNG, JPEG, WebP or GIF).
+Limn looks up the model on your SwarmUI server and sends the picture the way
+that model expects:
+
+| Model | What happens |
+|---|---|
+| SDXL, SD1.5 | Goes through IP-Adapter. A `--ref-weight` above about 0.7 also copies pose and framing |
+| Qwen-Image-Edit | Native, up to 3 images. Uses the 4-step Lightning LoRA unless you set your own LoRA, steps or cfg |
+| FLUX.2 (Klein, Dev) | Native. Klein 4B uses 4 steps at cfg 1 unless you set your own |
+| Anything else | The image is sent as is, with a note that the model may ignore it |
+
+From Python, pass the file contents:
+
+```python
+from pathlib import Path
+
+from limn.config import load_config, resolve_settings
+from limn.core import generate
+
+settings = resolve_settings(load_config(), "swarmui")
+images = generate(
+    "a cottage in a meadow", settings, refs=[Path("painting.png").read_bytes()]
+)
+Path("cottage.png").write_bytes(images[0].data)
+```
 
 ## Config
 
@@ -125,7 +156,8 @@ limn serve                # opens http://127.0.0.1:5466/ in your browser
 
 One page: type a prompt, click Generate, and the image appears with Save (to
 disk), Again (regenerate) and Delete. The session gallery lives in the server
-process's memory only, so nothing touches disk until you click Save.
+process's memory only, so nothing touches disk until you click Save. With
+SwarmUI, "+ Reference" adds reference images; those stay in memory too.
 
 Binds `127.0.0.1` by default. Binding any other host requires a token
 (`--token`, or one is generated and printed); useful flags: `--port`,

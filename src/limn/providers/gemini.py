@@ -52,9 +52,13 @@ class GeminiProvider(ImageProvider):
     def unsupported(self, request: GenerateRequest) -> list[tuple[str, object]]:
         # The Gemini API's Imagen endpoint accepts neither seed nor negative
         # prompt (both are Vertex-only features), nor the SwarmUI-only knobs.
+        # TODO: support request.refs. Gemini's native image models take
+        # reference images as inline_data parts on :generateContent (a different
+        # endpoint from Imagen's :predict). Until then --ref is warn-and-ignore.
         return [
             ("--seed", request.seed),
             ("--negative", request.negative),
+            ("--ref", request.refs),
             *self._advanced_unsupported(request),
         ]
 

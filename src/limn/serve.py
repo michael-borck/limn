@@ -12,6 +12,8 @@ Requires the [serve] extra: pip install 'limn[serve]'
 
 from __future__ import annotations
 
+import base64
+import binascii
 import secrets
 import threading
 import time
@@ -68,6 +70,9 @@ class SessionImage:
     # Effective, non-secret request params (model/size/seed/negative/advanced)
     # so the UI's "Again" can replay them. Never includes api_key/base_url.
     params: dict[str, Any] = field(default_factory=dict)
+    # Reference images used, kept so "Again" can reuse them. Never listed by
+    # the API, and gone when the image is deleted.
+    refs: list[bytes] | None = None
 
 
 class GeneratePayload(BaseModel):
@@ -84,6 +89,12 @@ class GeneratePayload(BaseModel):
     steps: int | None = None
     sampler: str | None = None
     scheduler: str | None = None
+    # Reference images: data URLs, or the id of a session image whose
+    # references should be used again.
+    refs: list[str] | None = None
+    refs_from: str | None = None
+    ref_mode: str | None = None
+    ref_weight: float | None = None
 
 
 class SavePayload(BaseModel):
@@ -100,6 +111,18 @@ class LorasPayload(BaseModel):
     provider: str | None = None
     base_url: str | None = None
     api_key: str | None = None
+
+
+def _decode_refs(raw: list[str]) -> list[bytes]:
+    """Reference images from data URLs (or bare base64)."""
+    try:
+        return [
+            base64.b64decode(item.rpartition(",")[2], validate=True) for item in raw
+        ]
+    except (binascii.Error, ValueError) as e:
+        raise HTTPException(
+            status_code=400, detail="Reference images must be base64 data URLs"
+        ) from e
 
 
 def _params(settings: dict[str, Any], seed: int | None) -> dict[str, Any]:
@@ -128,6 +151,11 @@ def _params(settings: dict[str, Any], seed: int | None) -> dict[str, Any]:
             elif isinstance(item, dict):
                 loras.append(f"{item['name']}:{item.get('weight', 1):g}")
         params["loras"] = loras
+    if settings.get("refs"):
+        params["ref_count"] = len(settings["refs"])
+        for key in ("ref_mode", "ref_weight"):
+            if settings.get(key) is not None:
+                params[key] = settings[key]
     return params
 
 
@@ -251,6 +279,7 @@ def create_app(
             "advanced": {
                 name: cls.supports_advanced for name, cls in PROVIDERS.items()
             },
+            "refs": {name: cls.supports_refs for name, cls in PROVIDERS.items()},
             "size": config.get("size") or [1024, 1024],
             "demo": demo,
         }
@@ -366,6 +395,21 @@ def create_app(
                 settings["sampler"] = payload.sampler
             if payload.scheduler:
                 settings["scheduler"] = payload.scheduler
+            if payload.refs:
+                settings["refs"] = _decode_refs(payload.refs)
+            elif payload.refs_from:
+                with lock:
+                    source = store.get(payload.refs_from)
+                if source is None or not source.refs:
+                    raise HTTPException(
+                        status_code=404,
+                        detail="Those reference images are no longer in memory",
+                    )
+                settings["refs"] = source.refs
+            if payload.ref_mode:
+                settings["ref_mode"] = payload.ref_mode
+            if payload.ref_weight is not None:
+                settings["ref_weight"] = payload.ref_weight
 
         if demo:
             settings["count"] = 1
@@ -392,6 +436,7 @@ def create_app(
                     data=image.data,
                     created=time.time(),
                     params=_params(settings, image.seed),
+                    refs=settings.get("refs"),
                 )
                 store[item.id] = item
                 items.append(_meta(item))

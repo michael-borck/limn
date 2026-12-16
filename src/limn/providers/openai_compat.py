@@ -32,11 +32,12 @@ class OpenAIProvider(ImageProvider):
     require_api_key = True
 
     def unsupported(self, request: GenerateRequest) -> list[tuple[str, object]]:
-        # The /v1/images API has no seed or negative-prompt parameters, nor the
-        # SwarmUI-only LoRA / sampler knobs.
+        # The /v1/images/generations API has no seed, negative-prompt or
+        # reference-image parameters, nor the SwarmUI-only LoRA / sampler knobs.
         return [
             ("--seed", request.seed),
             ("--negative", request.negative),
+            ("--ref", request.refs),
             *self._advanced_unsupported(request),
         ]
 
