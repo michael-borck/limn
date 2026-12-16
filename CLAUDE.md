@@ -26,7 +26,7 @@ first Qwen run after a server restart can exceed the 180 s timeout. Web UI: "+ R
 picker, gated by `ImageProvider.supports_refs`; "Again" sends `refs_from:
 <image id>` so the server reuses the bytes it holds. Demo ignores refs.
 Gemini is a TODO in `gemini.py`. The desktop app shows the served page, so it
-gets the picker once `LIMN_VERSION` in `main.rs` is bumped (still 0.4.6).
+gets the picker from the pinned limn. Desktop 0.1.7 pins `LIMN_VERSION=0.5.0`.
 
 **0.4.6: Copy pass + README hero.** Ran the humanizer over the docs and UI copy
 (README, SPEC, deploy/desktop docs, serve + desktop UI): no em dashes,
