@@ -6,6 +6,7 @@ import base64
 
 import pytest
 
+from limn.core import free_memory
 from limn.providers import (
     GenerateRequest,
     ProviderError,
@@ -56,6 +57,8 @@ def test_swarmui_full_flow(monkeypatch):
         calls.append((url, json or {}))
         if url.endswith("/API/GetNewSession"):
             return FakeResponse({"session_id": "s-1"})
+        if url.endswith("/API/ListModels"):
+            return FakeResponse({"files": []})
         return FakeResponse({"images": ["View/local/a.png", "View/local/b.png"]})
 
     def fake_get(url, headers=None, timeout=None):
@@ -77,7 +80,7 @@ def test_swarmui_full_flow(monkeypatch):
 
     assert len(images) == 2
     assert images[0].data == PNG_BYTES
-    gen_payload = calls[1][1]
+    gen_payload = calls[-1][1]
     assert gen_payload["prompt"] == "a fox"
     assert gen_payload["images"] == 2
     assert gen_payload["width"] == 1024
@@ -697,6 +700,10 @@ def test_klein_4b_gets_distilled_defaults(monkeypatch):
     )
     payload = swarm.generate(KLEIN)
     assert (payload["steps"], payload["cfgscale"]) == (4, 1)
+    payload = swarm.generate(KLEIN, refs=0)
+    assert (payload["steps"], payload["cfgscale"]) == (4, 1)
+    payload = swarm.generate(KLEIN, refs=0, steps=8)
+    assert (payload["steps"], payload["cfgscale"]) == (8, 1)
     payload = swarm.generate(KLEIN, steps=8, cfg_scale=2.5)
     assert (payload["steps"], payload["cfgscale"]) == (8, 2.5)
     # Dev isn't distilled the same way; leave it to the server.
@@ -738,11 +745,56 @@ def test_failed_architecture_lookup_is_not_cached(monkeypatch):
     assert "useipadapter" in swarm.generate("sd")
 
 
-def test_no_refs_means_no_lookup_or_ref_params(monkeypatch):
+def test_no_refs_means_no_ref_params(monkeypatch):
     swarm = FakeSwarm(monkeypatch, {"sd.safetensors": "stable-diffusion-v1"})
     payload = swarm.generate("sd", refs=0, ref_mode="plus")
+    assert not {"promptimages", "useipadapter", "steps", "cfgscale"} & payload.keys()
+
+
+def test_no_lookup_when_nothing_is_left_to_decide(monkeypatch):
+    swarm = FakeSwarm(monkeypatch)
+    swarm.generate("sd", refs=0, steps=20, cfg_scale=7)
+    swarm.generate(None, refs=0)
     assert swarm.model_lookups == 0
-    assert not {"promptimages", "useipadapter"} & payload.keys()
+
+
+def test_failed_lookup_does_not_stop_a_plain_prompt(monkeypatch):
+    swarm = FakeSwarm(monkeypatch)
+    swarm.fail_listing = True
+    assert "steps" not in swarm.generate(KLEIN, refs=0)
+
+
+@pytest.mark.parametrize(
+    ("reply", "works"),
+    [({"result": True}, True), ({"result": False}, False), ({"error": "no"}, False)],
+)
+def test_swarmui_free_memory(monkeypatch, reply, works):
+    sent = []
+
+    def fake_post(url, json=None, headers=None, timeout=None):
+        sent.append((url, json, headers))
+        if url.endswith("/API/GetNewSession"):
+            return FakeResponse({"session_id": "s-1"})
+        return FakeResponse(reply)
+
+    monkeypatch.setattr("limn.providers.swarmui.requests.post", fake_post)
+    settings = {
+        "provider": "swarmui", "base_url": "https://s.example.org", "api_key": "t",
+    }
+    if works:
+        free_memory(settings)
+    else:
+        with pytest.raises(ProviderError):
+            free_memory(settings)
+    url, body, headers = sent[-1]
+    assert url == "https://s.example.org/API/FreeBackendMemory"
+    assert body == {"session_id": "s-1", "system_ram": True}
+    assert headers == {"Authorization": "Bearer t"}
+
+
+def test_hosted_providers_have_no_memory_to_free():
+    with pytest.raises(ProviderError, match="no memory"):
+        free_memory({"provider": "gemini"})
 
 
 @pytest.mark.parametrize(

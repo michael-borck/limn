@@ -279,10 +279,6 @@ class SwarmUIProvider(ImageProvider):
             _note("reference mode and weight only apply to SDXL/SD1.5 models; ignoring.")
         if family == "qwen-edit":
             return self._qwen_edit_defaults(request, base_url, headers, session_id)
-        if architecture == "flux.2-klein-4b":
-            # Distilled: SwarmUI's general defaults (20 steps, cfg 7) are slow
-            # and give burnt, blocky images.
-            return _with_fast_sampling(request)
         return request
 
     def _qwen_edit_defaults(
@@ -354,6 +350,26 @@ class SwarmUIProvider(ImageProvider):
             )
         return loras
 
+    def free_memory(self, request: GenerateRequest) -> None:
+        base_url, headers = self._connection(request)
+        try:
+            response = requests.post(
+                f"{base_url}/API/FreeBackendMemory",
+                json={
+                    "session_id": self._new_session(base_url, headers),
+                    "system_ram": True,
+                },
+                headers=headers,
+                timeout=60,
+            )
+            response.raise_for_status()
+            data = response.json()
+        except (requests.RequestException, KeyError, ValueError) as e:
+            raise ProviderError(f"SwarmUI error: {e}") from e
+        # SwarmUI reports its own errors with a 200.
+        if data.get("error") or data.get("result") is False:
+            raise ProviderError(f"SwarmUI could not free its memory ({data})")
+
     def generate(self, request: GenerateRequest) -> list[GeneratedImage]:
         base_url, headers = self._connection(request)
 
@@ -385,6 +401,16 @@ class SwarmUIProvider(ImageProvider):
                 request = self._apply_refs(
                     request, payload, base_url, headers, session_id
                 )
+
+            if (
+                request.model
+                and (request.steps is None or request.cfg_scale is None)
+                and self._architecture(request.model, base_url, headers, session_id)
+                == "flux.2-klein-4b"
+            ):
+                # Distilled: SwarmUI's general defaults (20 steps, cfg 7) are
+                # slow and give burnt, blocky images.
+                request = _with_fast_sampling(request)
 
             if request.loras:
                 self._validate_loras(request, base_url, headers, session_id)

@@ -90,6 +90,10 @@ lists the server's LoRAs instead (SwarmUI only), with the trigger phrase and
 description when the server has that metadata. Many LoRAs only kick in when
 their trigger word appears in the prompt.
 
+`limn free-memory` unloads the models a SwarmUI server is holding, on the GPU and
+in system RAM. Try it if switching between large models runs out of memory. It
+affects everybody using that server.
+
 ### Reference images
 
 `--ref` guides the result with an existing picture (PNG, JPEG, WebP or GIF).
@@ -100,7 +104,7 @@ that model expects:
 |---|---|
 | SDXL, SD1.5 | Goes through IP-Adapter. A `--ref-weight` above about 0.7 also copies pose and framing |
 | Qwen-Image-Edit | Native, up to 3 images. Uses the 4-step Lightning LoRA unless you set your own LoRA, steps or cfg |
-| FLUX.2 (Klein, Dev) | Native. Klein 4B uses 4 steps at cfg 1 unless you set your own |
+| FLUX.2 (Klein, Dev) | Native. Klein 4B uses 4 steps at cfg 1 unless you set your own, with or without references |
 | Anything else | The image is sent as is, with a note that the model may ignore it |
 
 From Python, pass the file contents:

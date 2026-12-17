@@ -179,6 +179,15 @@ def list_loras(settings: dict[str, Any]) -> list[LoraInfo]:
     return _provider_for(settings).list_loras(build_request("", settings))
 
 
+def free_memory(settings: dict[str, Any]) -> None:
+    """Unload the models the provider named in settings is holding.
+
+    Worth doing before switching to another large model. It affects everybody
+    who uses the server, whose next image then waits for a model to load.
+    """
+    _provider_for(settings).free_memory(build_request("", settings))
+
+
 def read_prompts(source: str) -> list[str]:
     """Read prompts from a file (or stdin when source is '-'), one per line.
 

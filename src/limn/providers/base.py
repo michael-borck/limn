@@ -116,6 +116,14 @@ class ImageProvider(ABC):
         """
         raise ProviderError(f"Provider '{self.name}' has no LoRA support.")
 
+    def free_memory(self, request: GenerateRequest) -> None:
+        """Ask the backend to unload its models (prompt in ``request`` is unused).
+
+        Raises ProviderError on failure or when the backend isn't one whose
+        memory is the user's concern (hosted APIs like OpenAI/Gemini).
+        """
+        raise ProviderError(f"Provider '{self.name}' has no memory to free.")
+
     def warn_unsupported(self, request: GenerateRequest) -> None:
         """Tell the user (stderr) about request fields this backend ignores."""
         for label, value in self.unsupported(request):

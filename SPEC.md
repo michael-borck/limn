@@ -97,14 +97,23 @@ take them in different ways, and the provider hides that:
 |---|---|
 | `stable-diffusion-v1*`, `stable-diffusion-xl*` (not refiners) | `promptimages`, plus an IP-Adapter preset (`--ref-mode`: standard, plus, face) and weight (`--ref-weight`, default 0.5) |
 | `qwen-image-edit*` | `promptimages`, at most 3. Defaults to the Lightning LoRA, 4 steps, cfg 1 where the user set nothing |
-| `flux.2*` | `promptimages`. `flux.2-klein-4b` defaults to 4 steps, cfg 1 where the user set nothing |
+| `flux.2*` | `promptimages` |
 | other `*-edit*` | `promptimages` |
 | anything else | `promptimages`, and a note on stderr |
+
+`flux.2-klein-4b` defaults to 4 steps, cfg 1 where the user set nothing, with
+or without references.
 
 OpenAI-compatible and Gemini providers warn and ignore `--ref` for now. The
 Python entry point is `limn.core.generate(prompt, settings, refs=[bytes, ...])`.
 In the web UI, references are held in memory with the images they produced and
 are never listed by the API. The demo ignores them.
+
+### Freeing memory
+
+`limn free-memory` (`limn.core.free_memory(settings)`) asks SwarmUI to unload its
+models from the GPU and system RAM. It helps before a switch between large
+models. It is never automatic, because others may be using the server.
 
 ## 5. Architecture
 

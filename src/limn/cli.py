@@ -12,6 +12,7 @@ from typer.core import TyperGroup
 from limn import __version__
 from limn.config import ConfigurationError, load_config, resolve_settings
 from limn.config import save_example_config as _save_example_config
+from limn.core import free_memory as _free_memory
 from limn.core import generate as _generate
 from limn.core import list_loras as _list_loras
 from limn.core import list_models as _list_models
@@ -300,6 +301,33 @@ def models(
             console.print("[dim]No models reported.[/dim]")
         for name in names:
             console.print(name)
+    except (ConfigurationError, ProviderError, ValueError) as e:
+        err_console.print(str(e))
+        raise typer.Exit(code=1) from None
+
+
+@app.command("free-memory")
+def free_memory(
+    provider: str = typer.Option(
+        None, "--provider", "-p", help="Provider to ask (default: configured).",
+        show_default=False,
+    ),
+    config: str = typer.Option(
+        None, "--config", "-c", help="Config file (default: ./limn.yaml).",
+        show_default=False,
+    ),
+) -> None:
+    """Unload the models a SwarmUI server is holding, for everybody using it."""
+    try:
+        cfg = load_config(config)
+        provider_name = provider or cfg.get("provider")
+        if not provider_name:
+            err_console.print(
+                "No provider configured. Pass --provider or set one in ~/.limn.yaml."
+            )
+            raise typer.Exit(code=2)
+        _free_memory(resolve_settings(cfg, str(provider_name)))
+        console.print("Asked the server to unload its models.")
     except (ConfigurationError, ProviderError, ValueError) as e:
         err_console.print(str(e))
         raise typer.Exit(code=1) from None

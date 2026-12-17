@@ -13,6 +13,11 @@ desktop app with bring-your-own-provider, plus a rate-limited, non-storing demo.
 
 ## Current status
 
+**0.6.0: Klein without references, freeing memory.** Klein 4B gets 4 steps/cfg 1
+on every request, not only with `--ref`, so a request with a model but no steps
+or cfg now does one (cached) architecture lookup. `limn free-memory` and
+`core.free_memory()` call SwarmUI's `/API/FreeBackendMemory` with `system_ram`.
+
 **0.5.1: Edit-model routing.** Any `*-edit*` architecture takes references
 natively, without the "may ignore it" note. First release via `pypi.yml`.
 
